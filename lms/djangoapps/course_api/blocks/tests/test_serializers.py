@@ -3,6 +3,7 @@ Tests for Course Blocks serializers
 """
 
 
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 from common.djangoapps.student.roles import CourseStaffRole
@@ -64,9 +65,11 @@ class TestBlockSerializerBase(SharedModuleStoreTestCase):
         """
         block_key = deserialize_usage_key(block_key_string, self.course.id)
         assert self.block_structure.get_xblock_field(block_key, 'category') == serialized_block['type']
-        assert set(serialized_block.keys()) == {
-            'id', 'block_id', 'type', 'lms_web_url', 'legacy_web_url', 'student_view_url'
-        }
+        expected_keys = {'id', 'block_id', 'type', 'lms_web_url', 'legacy_web_url', 'student_view_url'}
+        if serialized_block['type'] == 'video':
+            # Vigyanshaala: video start / stop time, always returned for video blocks
+            expected_keys |= {'start_time', 'end_time', 'start_time_seconds', 'end_time_seconds'}
+        assert set(serialized_block.keys()) == expected_keys
 
     def add_additional_requested_fields(self, context=None):
         """
@@ -236,3 +239,61 @@ class TestBlockDictSerializer(TestBlockSerializerBase):
             self.assert_extended_block(serialized_block)
             self.assert_staff_fields(serialized_block)
         assert len(serializer.data['blocks']) == 29
+
+
+class TestVideoTimeRange(SharedModuleStoreTestCase):
+    """
+    Vigyanshaala: video blocks carry the Studio "Video Start Time" / "Video Stop Time" (used by the mobile app);
+    other blocks do not.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.course = ToyCourseFactory.create()
+        cls.video_key = cls.course.id.make_usage_key('video', 'separate_file_video')
+        video = cls.store.get_item(cls.video_key)
+        video.start_time = timedelta(minutes=1, seconds=5)
+        video.end_time = timedelta(minutes=5, seconds=30)
+        cls.store.update_item(video, ModuleStoreEnum.UserID.test)
+
+    def serialize(self):
+        """
+        Returns the serialized course blocks, keyed by usage key string.
+        """
+        user = UserFactory.create()
+        transformers = BlockStructureTransformers(
+            get_course_block_access_transformers(user) + [BlocksAPITransformer(None, None)]
+        )
+        block_structure = get_course_blocks(user, self.course.location, transformers)
+        context = {'request': MagicMock(), 'block_structure': block_structure, 'requested_fields': ['type']}
+        return {block['id']: block for block in BlockSerializer(block_structure, many=True, context=context).data}
+
+    def test_video_start_and_end_time(self):
+        blocks = self.serialize()
+        video = blocks[str(self.video_key)]
+        assert video['start_time'] == '00:01:05'
+        assert video['end_time'] == '00:05:30'
+        assert video['start_time_seconds'] == 65
+        assert video['end_time_seconds'] == 330
+
+    def test_legacy_float_end_time(self):
+        # toy course OLX: end_time="10.0" (the old float format, seconds)
+        video = self.serialize()[str(self.course.id.make_usage_key('video', 'video_with_end_time'))]
+        assert video['end_time'] == '00:00:10'
+        assert video['end_time_seconds'] == 10
+
+    def test_video_without_times_defaults_to_zero(self):
+        blocks = self.serialize()
+        set_keys = {str(self.video_key), str(self.course.id.make_usage_key('video', 'video_with_end_time'))}
+        other_videos = [b for key, b in blocks.items() if b['type'] == 'video' and key not in set_keys]
+        assert other_videos
+        for video in other_videos:
+            assert video['start_time'] == video['end_time'] == '00:00:00'
+            assert video['start_time_seconds'] == video['end_time_seconds'] == 0
+
+    def test_only_video_blocks_have_times(self):
+        for block in self.serialize().values():
+            if block['type'] != 'video':
+                assert 'start_time' not in block
+                assert 'end_time_seconds' not in block
