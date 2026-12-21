@@ -223,7 +223,47 @@ class BlockSerializer(serializers.Serializer):  # pylint: disable=abstract-metho
         if data.get('type', '') == 'zoom_xblock':
             data['meeting_info'] = self.get_meeting_info(data)
 
+        # Vigyanshaala: video start / stop time for the mobile app, video blocks only. The block type is read
+        # from the block structure (not `data`) so it does not depend on `type` being in requested_fields.
+        if block_structure.get_xblock_field(block_key, 'category') == 'video':
+            data.update(self.get_video_time_range(block_structure, block_key))
+
         return data
+
+    @staticmethod
+    def _relative_time_to_seconds(value):
+        """
+        Returns a video RelativeTime field value (a `datetime.timedelta`) as whole seconds. Anything else
+        (None for a block structure collected before these fields were, an old float value) becomes 0,
+        the field's default.
+        """
+        if isinstance(value, timedelta):
+            return int(value.total_seconds())
+        if isinstance(value, (int, float)):
+            return int(value)
+        return 0
+
+    @classmethod
+    def get_video_time_range(cls, block_structure, block_key):
+        """
+        Returns the video's start and stop time as set in Studio ("Video Start Time" / "Video Stop Time"),
+        both as "HH:MM:SS" (the Studio format) and as seconds. 0 / "00:00:00" means "not set": play from
+        the beginning, and to the end, respectively.
+        """
+        start_seconds = cls._relative_time_to_seconds(block_structure.get_xblock_field(block_key, 'start_time'))
+        end_seconds = cls._relative_time_to_seconds(block_structure.get_xblock_field(block_key, 'end_time'))
+
+        def as_hms(seconds):
+            hours, remainder = divmod(seconds, 3600)
+            minutes, secs = divmod(remainder, 60)
+            return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+
+        return {
+            'start_time': as_hms(start_seconds),
+            'end_time': as_hms(end_seconds),
+            'start_time_seconds': start_seconds,
+            'end_time_seconds': end_seconds,
+        }
 
     # Added by Mahendra
     def get_pdf_web_url(self, data):

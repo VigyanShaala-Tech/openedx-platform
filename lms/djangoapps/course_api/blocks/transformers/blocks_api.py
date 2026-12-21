@@ -32,8 +32,10 @@ class BlocksAPITransformer(BlockStructureTransformer):
         * StudentViewTransformer must be executed before VideoBlockURLTransformer.
     """
 
-    WRITE_VERSION = 1
-    READ_VERSION = 1
+    # Vigyanshaala: bumped from 1 to 2 when the video `start_time` / `end_time` fields were added to
+    # collect(), so block structures cached without them are collected again on first use.
+    WRITE_VERSION = 2
+    READ_VERSION = 2
     STUDENT_VIEW_DATA = 'student_view_data'
     STUDENT_VIEW_MULTI_DEVICE = 'student_view_multi_device'
 
@@ -62,6 +64,10 @@ class BlocksAPITransformer(BlockStructureTransformer):
             'due',
             'show_correctness',
             'icon_class',
+            # Vigyanshaala: video start / stop time (Studio "Video Start Time" / "Video Stop Time"),
+            # returned for video blocks by BlockSerializer for the mobile app.
+            'start_time',
+            'end_time',
         )
 
         # collect data from containing transformers
